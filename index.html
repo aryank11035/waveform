@@ -7,7 +7,19 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <button id="playNote" type="button">Play note</button>
+    <div class="controls">
+        <button id="playNote" type="button">Play note</button>
+        <button id="micToggle" type="button">Use mic</button>
+        <select id="gradientSelect" aria-label="Gradient theme">
+            <option value="sunset">Sunset</option>
+            <option value="ocean">Ocean</option>
+            <option value="aurora">Aurora</option>
+            <option value="dusk">Dusk</option>
+            <option value="ember">Ember</option>
+        </select>
+        <button id="alwaysGradientToggle" type="button">Idle gradient: Off</button>
+        <button id="modeToggle" type="button">Light mode</button>
+    </div>
     <script src="app.js" type="module"></script>
 </body>
 </html>

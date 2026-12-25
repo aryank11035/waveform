@@ -1,3 +1,17 @@
+:root{
+    --bg: #000000;
+    --fg: #ffffff;
+    --border: rgba(255, 255, 255, 0.55);
+    --active-bg: rgba(255, 255, 255, 0.14);
+}
+
+body.light{
+    --bg: #ffffff;
+    --fg: #111111;
+    --border: rgba(17, 17, 17, 0.35);
+    --active-bg: rgba(17, 17, 17, 0.08);
+}
+
 *{
     box-sizing: border-box;
     padding: 0;
@@ -5,7 +19,8 @@
 }
 
 body{
-    background-color: black;
+    background-color: var(--bg);
+    color: var(--fg);
 }
 
 canvas{
@@ -13,19 +28,38 @@ canvas{
     cursor: crosshair;
 }
 
-#playNote{
+.controls{
     position: fixed;
     z-index: 2;
     top: 16px;
     left: 16px;
-    padding: 8px 14px;
-    color: white;
-    background: black;
-    border: 1px solid rgba(255, 255, 255, 0.55);
-    cursor: pointer;
+    right: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
-#playNote:disabled{
+.controls button,
+.controls select{
+    padding: 8px 14px;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    font: inherit;
+}
+
+.controls select option{
+    background: var(--bg);
+    color: var(--fg);
+}
+
+.controls button.active{
+    border-color: var(--fg);
+    background: var(--active-bg);
+}
+
+.controls button:disabled{
     cursor: wait;
     opacity: 0.6;
 }

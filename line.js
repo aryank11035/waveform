@@ -1,7 +1,7 @@
 import { Point } from "./point.js"
 
 export class Line {
-    constructor( color , lineWidth ,  yPos , lineNumber, waveAmplitude = 0, waveDelay = 0){
+    constructor( color , lineWidth ,  yPos , lineNumber, waveAmplitude = 0, waveDelay = 0, pointCount = 320){
         this.lineNumber = lineNumber
         this.color = color
         this.lineWidth = lineWidth
@@ -11,15 +11,38 @@ export class Line {
         this.waveDelay = waveDelay
         this.baseColor = color
         this.activeColor = color
+        this.backgroundColor = "#000000"
+        this.idleGradientColor = color
+        this.alwaysShowGradient = false
+        this.colorMode = "dark"
         this.energy = 0
         this.collisionOffset = 0
         this.points = []
-        this.pointCount = 170
+        this.pointCount = pointCount
+        this.wavePhaseSpan = 20.28
+        this.maxY = yPos
+        this.isFlat = true
+        this.flatY = yPos
+        this.firstMoving = -1
+        this.lastMoving = -1
+        this.cachedGradient = null
+        this.cachedGradientKey = ""
+        this.cachedDarkColor = ""
+        this.cachedDarkColorKey = ""
+        this.cachedOutlineColor = ""
+        this.cachedOutlineColorKey = ""
     }
 
     resize(stageWidth , stageHeight){
         this.stageWidth = stageWidth
         this.stageHeight = stageHeight
+        this.maxY = this.yPos
+        this.flatY = this.yPos
+        this.isFlat = true
+        this.firstMoving = -1
+        this.lastMoving = -1
+        this.cachedGradient = null
+        this.cachedGradientKey = ""
 
         const pointSpacing = this.stageWidth / (this.pointCount - 1)
         const waveCenter = this.stageWidth / 2
@@ -27,9 +50,10 @@ export class Line {
         this.points = []
 
         for(let i = 0 ; i < this.pointCount ; i++){
+            const phase = (i / (this.pointCount - 1)) * this.wavePhaseSpan
             this.points.push(
                 new Point(
-                    i * 0.12,
+                    phase,
                     i * pointSpacing,
                     this.yPos,
                     this.waveAmplitude,
@@ -44,18 +68,47 @@ export class Line {
 
     update(){
         const energyAmplitude = this.energy * 72
-        for(let i = 0 ; i < this.points.length ; i++){
-            const point = this.points[i]
-            point.max = this.waveAmplitude + energyAmplitude
-            point.update()
-            point.y += this.collisionOffset
+        const maxAmplitude = this.waveAmplitude + energyAmplitude
+        const offset = Math.abs(this.collisionOffset) > 0.01 ? this.collisionOffset : 0
+        const flatTarget = this.yPos + offset
+
+        let maxY = flatTarget
+        let firstMoving = -1
+        let lastMoving = -1
+
+        if(maxAmplitude === 0){
+            for(let i = 0 ; i < this.points.length ; i++){
+                this.points[i].y = flatTarget
+            }
+        } else {
+            for(let i = 0 ; i < this.points.length ; i++){
+                const point = this.points[i]
+                point.max = maxAmplitude
+                point.update()
+                if(offset !== 0) point.y += offset
+                if(point.y > maxY) maxY = point.y
+                if(point.y !== flatTarget){
+                    if(firstMoving === -1) firstMoving = i
+                    lastMoving = i
+                }
+            }
         }
+
+        this.maxY = maxY
+        this.flatY = flatTarget
+        this.firstMoving = firstMoving
+        this.lastMoving = lastMoving
+        this.isFlat = firstMoving === -1
+
         this.energy *= 0.92
+        if(this.energy < 0.001) this.energy = 0
+
         this.collisionOffset *= 0.82
+        if(Math.abs(this.collisionOffset) < 0.01) this.collisionOffset = 0
+
         this.activeColor = this.energy > 0.01
             ? this.energyColor
             : this.baseColor
-
     }
 
     addEnergy(amount, color, collisionOffset = 0){
@@ -63,6 +116,14 @@ export class Line {
         this.energyColor = color
         this.collisionOffset += collisionOffset
 
+    }
+
+    setEnergy(level, color){
+        const clamped = Math.max(0, Math.min(1, level))
+        if(clamped > this.energy){
+            this.energy = clamped
+            if(color) this.energyColor = color
+        }
     }
 
     getYAt(x){
@@ -80,57 +141,109 @@ export class Line {
     }
 
     darkenColor(hex, factor) {
+        const key = `${hex}|${factor}`
+        if(this.cachedDarkColorKey === key){
+            return this.cachedDarkColor
+        }
         const rgb = this.hexToRgb(hex)
         const r = Math.max(0, Math.floor(rgb.r * factor))
         const g = Math.max(0, Math.floor(rgb.g * factor))
         const b = Math.max(0, Math.floor(rgb.b * factor))
-        return `rgb(${r}, ${g}, ${b})`
+        const result = `rgb(${r}, ${g}, ${b})`
+        this.cachedDarkColorKey = key
+        this.cachedDarkColor = result
+        return result
     }
 
-    draw(ctx){
-        ctx.beginPath()
-        ctx.moveTo(this.points[0].x, this.points[0].y)
-        for(let i = 1 ; i < this.points.length ; i++){
-            ctx.lineTo(this.points[i].x, this.points[i].y)
+    getFillGradient(ctx, gradientColor, fadeFactor){
+        const key = `${this.yPos}|${gradientColor}|${fadeFactor}`
+        if(this.cachedGradient && this.cachedGradientKey === key){
+            return this.cachedGradient
+        }
+        const gradient = ctx.createLinearGradient(0, this.yPos - 50, 0, this.yPos + 50)
+        gradient.addColorStop(0, gradientColor)
+        gradient.addColorStop(1, this.darkenColor(gradientColor, fadeFactor))
+        this.cachedGradient = gradient
+        this.cachedGradientKey = key
+        return gradient
+    }
+
+    traceCurve(ctx){
+        const points = this.points
+        const len = points.length
+        if(len < 2) return
+
+        if(this.isFlat){
+            ctx.moveTo(0, this.flatY)
+            ctx.lineTo(this.stageWidth, this.flatY)
+            return
         }
 
-        ctx.lineTo(this.stageWidth, this.stageHeight)
-        ctx.lineTo(0, this.stageHeight)
+        ctx.moveTo(points[0].x, points[0].y)
+
+        const start = Math.max(1, this.firstMoving)
+        const end = Math.min(len - 2, this.lastMoving)
+
+        if(start > 1){
+            ctx.lineTo(points[start - 1].x, points[start - 1].y)
+        }
+
+        for(let i = start ; i <= end ; i++){
+            const current = points[i]
+            const next = points[i + 1]
+            const midX = (current.x + next.x) / 2
+            const midY = (current.y + next.y) / 2
+            ctx.quadraticCurveTo(current.x, current.y, midX, midY)
+        }
+
+        const last = points[len - 1]
+        ctx.lineTo(last.x, last.y)
+    }
+
+    getOutlineColor(hex, factor) {
+        const key = `${hex}|${factor}`
+        if(this.cachedOutlineColorKey === key){
+            return this.cachedOutlineColor
+        }
+        const rgb = this.hexToRgb(hex)
+        const r = Math.max(0, Math.floor(rgb.r * factor))
+        const g = Math.max(0, Math.floor(rgb.g * factor))
+        const b = Math.max(0, Math.floor(rgb.b * factor))
+        const result = `rgb(${r}, ${g}, ${b})`
+        this.cachedOutlineColorKey = key
+        this.cachedOutlineColor = result
+        return result
+    }
+
+    draw(ctx, fillBottom = this.stageHeight){
+        ctx.beginPath()
+        this.traceCurve(ctx)
+
+        ctx.lineTo(this.stageWidth, fillBottom)
+        ctx.lineTo(0, fillBottom)
         ctx.closePath()
         
-        if (this.energy > 0.01) {
-            // Create gradient with one color range (bright to dark)
-            const gradient = ctx.createLinearGradient(0, this.yPos - 50, 0, this.yPos + 50)
-            gradient.addColorStop(0, this.activeColor)
-            gradient.addColorStop(1, this.darkenColor(this.activeColor, 0.5))
-            ctx.fillStyle = gradient
+        const isActive = this.energy > 0.01
+        const showGradientFill = isActive || this.alwaysShowGradient
+        const gradientColor = isActive ? this.energyColor : this.idleGradientColor
+
+        if (showGradientFill) {
+            ctx.fillStyle = this.getFillGradient(ctx, gradientColor, 0.85)
         } else {
-            ctx.fillStyle = "black"
+            ctx.fillStyle = this.backgroundColor
         }
         ctx.fill()
 
-        if (this.energy <= 0.01) {
-            ctx.beginPath()
-            
-            // Create radial gradient from center
-            const centerX = this.stageWidth / 2
-            const centerY = this.stageHeight / 2
-            const maxRadius = Math.sqrt(centerX * centerX + centerY * centerY)
-            const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, maxRadius)
-            
-            // Grayscale at center, color at edges
-            const rgb = this.hexToRgb(this.activeColor)
-            gradient.addColorStop(0, `rgb(128, 128, 128)`) // Grayscale center
-            gradient.addColorStop(1, this.activeColor) // Full color at edges
-            
-            ctx.strokeStyle = gradient
+        ctx.beginPath()
+        if (showGradientFill) {
+            ctx.strokeStyle = this.getOutlineColor(gradientColor, 0.72)
+            ctx.lineWidth = this.lineWidth + 0.25
+        } else {
+            ctx.strokeStyle = this.baseColor
             ctx.lineWidth = this.lineWidth
-            ctx.moveTo(this.points[0].x, this.points[0].y)
-            for(let i = 1 ; i < this.points.length ; i++){
-                ctx.lineTo(this.points[i].x, this.points[i].y)
-            }
-            ctx.stroke()
         }
+        this.traceCurve(ctx)
+        ctx.stroke()
     }
 
 }

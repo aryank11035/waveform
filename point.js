@@ -8,20 +8,27 @@ export class Point {
         this.max = max
         this.waveCenter = waveCenter
         this.waveRadius = waveRadius
+
+        if (waveRadius > 0) {
+            const normalized = Math.max(0, 1 - Math.abs(x - waveCenter) / waveRadius)
+            this.envelope = normalized * normalized
+        } else {
+            this.envelope = 0
+        }
     }
 
     update() {
-        this.cur += this.speed
-        const distanceFromCenter = Math.abs(this.x - this.waveCenter)
-        const envelope = this.waveRadius > 0
-            ? Math.pow(Math.max(0, 1 - distanceFromCenter / this.waveRadius), 2)
-            : 0
+        if (this.envelope === 0 || this.max === 0) {
+            this.y = this.fixedY
+            return
+        }
 
+        this.cur += this.speed
         const wave = Math.sin(this.cur)
             + Math.sin(this.cur * 2.4) * 0.5
             + Math.sin(this.cur * 4.8) * 0.25
-        const emphasizedWave = wave < 0 ? wave * 2 : wave;
+        const emphasizedWave = wave < 0 ? wave * 2 : wave
 
-        this.y = this.fixedY + emphasizedWave * this.max * envelope
+        this.y = this.fixedY + emphasizedWave * this.max * this.envelope
     }
 }

@@ -10,20 +10,33 @@ export class Sequencer {
         this.audioContext = null
         this.masterGain = null
         this.instrument = null
-        this.startedAt = null
-        this.nextNoteIndex = 0
+        this.audioStartedAt = null
+        this.nextAudioNoteIndex = 0
+        this.nextVisualNoteIndex = 0
+        this.schedulerTimer = null
+        this.schedulerIntervalMs = 200
+        this.lookaheadSeconds = 4
+        this.scheduledPlayers = []
         this.loading = false
         this.playing = false
+    }
+
+    getSongDuration() {
+        return this.notes[this.notes.length - 1].beat * this.secondsPerBeat + 2
     }
 
     async start() {
         if(this.loading || this.playing) return
 
         await this.loadInstrument()
-        this.startedAt = performance.now()
-        this.nextNoteIndex = 0
+        this.audioStartedAt = this.audioContext.currentTime + 0.05
+        this.nextAudioNoteIndex = 0
+        this.nextVisualNoteIndex = 0
+        this.scheduledPlayers = []
         this.playing = true
         this.loading = false
+        this.scheduleAudio()
+        this.schedulerTimer = setInterval(() => this.scheduleAudio(), this.schedulerIntervalMs)
     }
 
     async loadInstrument(){
@@ -73,30 +86,68 @@ export class Sequencer {
     }
 
     stop() {
+        if(this.schedulerTimer !== null){
+            clearInterval(this.schedulerTimer)
+            this.schedulerTimer = null
+        }
+        for(const entry of this.scheduledPlayers){
+            if(entry.player && typeof entry.player.stop === "function"){
+                entry.player.stop()
+            }
+        }
+        this.scheduledPlayers = []
         this.playing = false
-        this.startedAt = null
-        this.nextNoteIndex = 0
+        this.audioStartedAt = null
+        this.nextAudioNoteIndex = 0
+        this.nextVisualNoteIndex = 0
     }
 
-    update(now) {
-        if(!this.playing || !this.instrument) return
+    scheduleAudio() {
+        if(!this.playing || !this.instrument || !this.audioContext) return
 
-        const elapsed = (now - this.startedAt) / 1000
-        const songDuration = this.notes[this.notes.length - 1].beat * this.secondsPerBeat + 2
+        const elapsed = this.audioContext.currentTime - this.audioStartedAt
+        const songDuration = this.getSongDuration()
 
         while(
-            this.nextNoteIndex < this.notes.length &&
-            this.notes[this.nextNoteIndex].beat * this.secondsPerBeat <= elapsed
+            this.nextAudioNoteIndex < this.notes.length &&
+            this.notes[this.nextAudioNoteIndex].beat * this.secondsPerBeat <= elapsed + this.lookaheadSeconds
         ) {
-            const note = this.notes[this.nextNoteIndex]
+            const note = this.notes[this.nextAudioNoteIndex]
+            const noteTime = note.beat * this.secondsPerBeat
             const gain = this.shapeVolume(note)
-
-            this.instrument.play(note.name, this.audioContext.currentTime, {
+            const player = this.instrument.play(note.name, this.audioStartedAt + noteTime, {
                 duration: note.duration,
                 gain
             })
-            this.onNote(note, gain)
-            this.nextNoteIndex += 1
+            if(player){
+                this.scheduledPlayers.push({ player, endTime: noteTime + note.duration })
+            }
+            this.nextAudioNoteIndex += 1
+        }
+
+        this.scheduledPlayers = this.scheduledPlayers.filter(entry => entry.endTime >= elapsed)
+
+        if(elapsed >= songDuration) this.stop()
+    }
+
+    update() {
+        if(!this.playing || !this.instrument || !this.audioContext) return
+
+        const elapsed = this.audioContext.currentTime - this.audioStartedAt
+        const songDuration = this.getSongDuration()
+
+        while(
+            this.nextVisualNoteIndex < this.notes.length &&
+            this.notes[this.nextVisualNoteIndex].beat * this.secondsPerBeat <= elapsed
+        ) {
+            const note = this.notes[this.nextVisualNoteIndex]
+            const noteTime = note.beat * this.secondsPerBeat
+            this.nextVisualNoteIndex += 1
+
+            // Skip stale notes after returning from a background tab
+            if(noteTime < elapsed - 0.25) continue
+
+            this.onNote(note, this.shapeVolume(note))
         }
 
         if(elapsed >= songDuration) this.stop()
