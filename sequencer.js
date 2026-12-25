@@ -9,6 +9,7 @@ export class Sequencer {
         this.onNote = onNote
         this.audioContext = null
         this.masterGain = null
+        this.compressor = null
         this.instrument = null
         this.audioStartedAt = null
         this.nextAudioNoteIndex = 0
@@ -47,8 +48,17 @@ export class Sequencer {
         await this.audioContext.resume()
         if(!this.masterGain){
             this.masterGain = this.audioContext.createGain()
-            this.masterGain.gain.value = 10
-            this.masterGain.connect(this.audioContext.destination)
+            this.masterGain.gain.value = 3.5
+
+            this.compressor = this.audioContext.createDynamicsCompressor()
+            this.compressor.threshold.value = -12
+            this.compressor.knee.value = 18
+            this.compressor.ratio.value = 4
+            this.compressor.attack.value = 0.005
+            this.compressor.release.value = 0.15
+
+            this.masterGain.connect(this.compressor)
+            this.compressor.connect(this.audioContext.destination)
         }
         this.instrument = await Soundfont.instrument(
             this.audioContext,

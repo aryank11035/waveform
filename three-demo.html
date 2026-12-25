@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WaveForm Visualizer — Three.js</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        .compare-link {
+            position: fixed;
+            z-index: 2;
+            bottom: 16px;
+            left: 16px;
+            padding: 6px 12px;
+            color: var(--fg);
+            background: var(--bg);
+            border: 1px solid var(--border);
+            text-decoration: none;
+            font-size: 13px;
+            opacity: 0.8;
+        }
+        .compare-link:hover {
+            opacity: 1;
+        }
+        .fps-badge {
+            position: fixed;
+            z-index: 2;
+            bottom: 16px;
+            right: 16px;
+            padding: 6px 10px;
+            color: var(--fg);
+            background: var(--bg);
+            border: 1px solid var(--border);
+            font-size: 12px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            opacity: 0.8;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <button id="playNote" type="button">Play song</button>
+        <button id="micToggle" type="button">Use mic</button>
+        <select id="gradientSelect" aria-label="Gradient theme">
+            <option value="sunset">Sunset</option>
+            <option value="ocean">Ocean</option>
+            <option value="aurora">Aurora</option>
+            <option value="dusk">Dusk</option>
+            <option value="ember">Ember</option>
+        </select>
+        <button id="alwaysGradientToggle" type="button">Idle gradient: On</button>
+        <button id="modeToggle" type="button">Light mode</button>
+        <button id="tiltToggle" type="button">3D tilt: Off</button>
+    </div>
+    <a class="compare-link" href="index.html">← 2D Canvas</a>
+    <div id="fpsBadge" class="fps-badge">-- fps</div>
+    <script src="three-app.js" type="module"></script>
+</body>
+</html>
