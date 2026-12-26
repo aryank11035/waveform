@@ -148,8 +148,87 @@ export declare class AudioInput {
     destroy(): void
 }
 
+export interface MidiTempoEvent {
+    tick: number
+    microsecondsPerBeat: number
+    bpm: number
+    time: number
+}
+
+export interface MidiNote {
+    midi: number
+    name: string
+    channel: number
+    track: number
+    beat: number
+    time: number
+    duration: number
+    velocity: number
+}
+
+export interface ParsedMidi {
+    format: number
+    trackCount: number
+    ticksPerBeat: number
+    tempoEvents: MidiTempoEvent[]
+    notes: MidiNote[]
+    duration: number
+}
+
+export type MidiInput =
+    | File
+    | Blob
+    | ArrayBuffer
+    | Uint8Array
+    | ArrayBufferView
+    | ParsedMidi
+    | MidiNote[]
+    | string
+
+export interface NotesToLevelsOptions {
+    minMidi?: number
+    maxMidi?: number
+    releaseSeconds?: number
+    target?: Float32Array | null
+}
+
+export interface MidiPlayOptions {
+    loop?: boolean
+    speed?: number
+    nowMs?: number
+    onNote?: (note: MidiNote, velocity: number) => void
+    onEnd?: () => void
+}
+
+export declare function midiToName(midi: number): string
+export declare function midiFromName(name: string): number | null
+export declare function parseMidi(input: ArrayBuffer | Uint8Array | ArrayBufferView): ParsedMidi
+export declare function parseMidiFile(input: File | Blob | ArrayBuffer | Uint8Array | ArrayBufferView | string): Promise<ParsedMidi>
+export declare function notesToLevels(
+    notes: MidiNote[],
+    timeSeconds: number,
+    bandCount: number,
+    options?: NotesToLevelsOptions
+): Float32Array
+
+export declare class MidiPlayer {
+    constructor(onNote?: (note: MidiNote, velocity: number) => void)
+    notes: MidiNote[]
+    duration: number
+    nextIndex: number
+    playing: boolean
+    loop: boolean
+    speed: number
+    elapsedSeconds: number
+    start(parsedOrNotes: ParsedMidi | MidiNote[], options?: MidiPlayOptions): void
+    stop(): void
+    update(nowMs?: number): void
+}
+
 export interface WaveformHandle {
     triggerNote: (midi: number, velocity?: number) => void
+    playMidi: (input: MidiInput, options?: MidiPlayOptions) => Promise<ParsedMidi | MidiNote[]>
+    stopMidi: () => void
     startMic: (constraints?: MediaTrackConstraints) => Promise<void>
     stopMic: () => void
     setGradient: (gradient: GradientInput) => void
@@ -175,9 +254,13 @@ export interface WaveformProps {
     threshold?: number
     mirror?: boolean
     levels?: ArrayLike<number> | null
+    midi?: MidiInput | null
+    loopMidi?: boolean
     audioOptions?: Omit<AudioInputOptions, "onStatusChange">
     onAudioStatusChange?: (status: AudioStatus, error: unknown) => void
     onGradientChange?: (gradient: string) => void
+    onMidiNote?: (note: MidiNote, velocity: number) => void
+    onMidiEnd?: () => void
     className?: string
     style?: CSSProperties
     ariaLabel?: string

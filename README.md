@@ -94,9 +94,13 @@ export function AudioPlayer({ src }: { src: string }) {
 | `threshold` | `number` | `0.02` | Minimum level before lines animate |
 | `mirror` | `boolean` | `true` | Mirror frequency bands from the center |
 | `levels` | `ArrayLike<number> \| null` | `null` | Drive lines directly with external `0..1` levels |
+| `midi` | `MidiInput \| null` | `null` | Parse and play a `.mid` `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, URL, or `ParsedMidi` |
+| `loopMidi` | `boolean` | `false` | Loop MIDI playback when `midi` finishes |
 | `audioOptions` | `AudioInputOptions` | `undefined` | Analyser options (`fftSize`, `smoothing`, `minHz`, `maxHz`, etc.) |
 | `onAudioStatusChange` | `(status, error) => void` | `undefined` | Called on `idle \| requesting \| active \| denied \| error` |
 | `onGradientChange` | `(gradient) => void` | `undefined` | Called when gradient changes via ref methods |
+| `onMidiNote` | `(note, velocity) => void` | `undefined` | Called whenever a MIDI note triggers the wave (use to drive audio/UI) |
+| `onMidiEnd` | `() => void` | `undefined` | Called when non-looping MIDI playback finishes |
 | `className` | `string` | `undefined` | CSS class on `<canvas>` |
 | `style` | `CSSProperties` | `100% × 100%` | Inline styles on `<canvas>` |
 | `ariaLabel` | `string` | `"Audio waveform visualizer"` | Accessible label for the `<canvas>` |
@@ -104,11 +108,36 @@ export function AudioPlayer({ src }: { src: string }) {
 ## Ref Handle (`WaveformHandle`)
 
 - `triggerNote(midi, velocity?)` — pulse lines for a MIDI note (velocity `0..1`, default `0.8`)
+- `playMidi(input, options?)` — parse and play a `.mid` `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, URL, `ParsedMidi`, or notes array
+- `stopMidi()` — stop active MIDI playback
 - `startMic(constraints?)` — imperatively start microphone input
 - `stopMic()` — imperatively stop active audio input
 - `setGradient(gradient)` — switch to a preset name or hex stop array
 - `nextGradient()` — cycle to the next preset gradient and return its name
 - `getAudioInput()` / `getLineGroup()` / `getCanvas()` — access underlying instances
+
+## MIDI File Parsing (Browser & Node)
+
+```ts
+import {
+  parseMidi,
+  parseMidiFile,
+  notesToLevels,
+  midiToName,
+  midiFromName,
+  MidiPlayer
+} from "waveform-visualizer"
+
+// From a <input type="file" accept=".mid" /> upload or URL:
+const parsed = await parseMidiFile(file)
+// parsed.notes -> [{ midi: 60, name: "C4", channel: 0, track: 0, beat: 0, time: 0, duration: 0.5, velocity: 0.78 }, ...]
+
+// Or synchronously from ArrayBuffer / Uint8Array / Buffer:
+const parsedSync = parseMidi(uint8Array)
+
+// Or convert a timestamp into numeric 0..1 wave levels:
+const levels = notesToLevels(parsed.notes, currentTimeSeconds, 22)
+```
 
 ## Vanilla JS Usage
 
@@ -118,6 +147,7 @@ You can still import the core modules directly without React:
 import { LineGroup } from "waveform-visualizer/linegroup"
 import { AudioInput } from "waveform-visualizer/audio-input"
 import { GRADIENT_NAMES } from "waveform-visualizer/gradients"
+import { parseMidi, parseMidiFile, notesToLevels } from "waveform-visualizer/midi"
 ```
 
 ## Notes

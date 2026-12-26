@@ -12,6 +12,15 @@ import {
     resolveGradient,
     sampleGradient
 } from "../gradients.js"
+import {
+    parseMidi,
+    parseMidiFile,
+    midiToName,
+    midiFromName,
+    notesToLevels,
+    MidiPlayer
+} from "../midi.js"
+import { notes as songReferenceNotes } from "../note-events.js"
 
 function createMockCtx() {
     const calls = { fill: 0, stroke: 0, gradients: 0 }
@@ -217,4 +226,161 @@ test("AudioInput connects AudioNode and produces levels, waveform, and energy", 
     audio.destroy()
     // Should not close external context it does not own
     assert.equal(ctx.state, "running")
+})
+
+test("midiToName and midiFromName round-trip including sharps and flats", () => {
+    assert.equal(midiToName(60), "C4")
+    assert.equal(midiToName(69), "A4")
+    assert.equal(midiFromName("C4"), 60)
+    assert.equal(midiFromName("A4"), 69)
+    assert.equal(midiFromName("C#4"), 61)
+    assert.equal(midiFromName("Db4"), 61)
+    assert.equal(midiFromName("Bb3"), 58)
+    assert.equal(midiFromName("not-a-note"), null)
+})
+
+test("parseMidi parses real song.mid accurately and covers all reference notes", () => {
+    const bytes = fs.readFileSync(new URL("../song.mid", import.meta.url))
+    const parsed = parseMidi(bytes)
+
+    assert.ok(parsed.notes.length >= songReferenceNotes.length)
+    assert.ok(parsed.ticksPerBeat > 0)
+    assert.ok(parsed.duration > 0)
+    assert.ok(parsed.tempoEvents.length >= 1)
+
+    for (let i = 0; i < parsed.notes.length; i++) {
+        const note = parsed.notes[i]
+        assert.equal(typeof note.midi, "number")
+        assert.ok(note.midi >= 0 && note.midi <= 127)
+        assert.equal(note.name, midiToName(note.midi))
+        assert.ok(note.velocity > 0 && note.velocity <= 1)
+        assert.ok(note.duration >= 0)
+    }
+
+    // note-events.js was trimmed to start at beat 0 (4 beats earlier than song.mid)
+    const beatOffset = parsed.notes[0].beat - songReferenceNotes[0].beat
+    const parsedKeys = new Set(parsed.notes.map((n) => `${n.name}@${n.beat.toFixed(4)}`))
+    for (const refNote of songReferenceNotes) {
+        const key = `${refNote.name}@${(refNote.beat + beatOffset).toFixed(4)}`
+        assert.ok(parsedKeys.has(key), `Missing reference note ${key}`)
+    }
+})
+
+test("parseMidi handles tempo changes, 1-byte events, SysEx, and overlapping notes", () => {
+    // Format 0, 1 track, 480 ticks per beat
+    const header = [
+        0x4d, 0x54, 0x68, 0x64, // MThd
+        0x00, 0x00, 0x00, 0x06, // length 6
+        0x00, 0x00,             // format 0
+        0x00, 0x01,             // 1 track
+        0x01, 0xe0              // 480 ticks/beat
+    ]
+    const trackData = [
+        // tick 0: Tempo 120 BPM (500000 = 0x07A120)
+        0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20,
+        // tick 0: Program Change (1 data byte)
+        0x00, 0xc0, 0x05,
+        // tick 0: Channel Pressure (1 data byte)
+        0x00, 0xd0, 0x40,
+        // tick 0: SysEx (length 2)
+        0x00, 0xf0, 0x02, 0x7e, 0x7f,
+        // tick 0: Note On C4 (60) vel 100
+        0x00, 0x90, 0x3c, 0x64,
+        // tick 240 (0x81 0x70): Note On C4 (60) vel 80 (overlapping same pitch!)
+        0x81, 0x70, 0x90, 0x3c, 0x50,
+        // tick 480 (+240): Tempo 60 BPM (1000000 = 0x0F4240)
+        0x81, 0x70, 0xff, 0x51, 0x03, 0x0f, 0x42, 0x40,
+        // tick 480 (+0): Note Off first C4
+        0x00, 0x80, 0x3c, 0x00,
+        // tick 960 (+480): Note Off second C4 (1 beat at 60 BPM = +1.0s)
+        0x83, 0x60, 0x90, 0x3c, 0x00,
+        // End of track
+        0x00, 0xff, 0x2f, 0x00
+    ]
+    const len = trackData.length
+    const track = [
+        0x4d, 0x54, 0x72, 0x6b,
+        (len >> 24) & 0xff, (len >> 16) & 0xff, (len >> 8) & 0xff, len & 0xff,
+        ...trackData
+    ]
+
+    const parsed = parseMidi(new Uint8Array([...header, ...track]))
+    assert.equal(parsed.notes.length, 2)
+    assert.equal(parsed.tempoEvents.length, 2)
+
+    const [first, second] = parsed.notes
+    assert.equal(first.midi, 60)
+    assert.equal(first.time, 0)
+    assert.ok(Math.abs(first.duration - 0.5) < 1e-6) // 480 ticks at 120 BPM = 0.5s
+    assert.equal(second.midi, 60)
+    assert.ok(Math.abs(second.time - 0.25) < 1e-6)   // 240 ticks at 120 BPM = 0.25s
+    assert.ok(Math.abs(second.duration - 1.25) < 1e-6) // 0.25s + 1.0s = 1.25s
+    assert.ok(Math.abs(parsed.duration - 1.5) < 1e-6)
+})
+
+test("parseMidiFile accepts Blob-like input and parseMidi rejects invalid header", async () => {
+    const bytes = fs.readFileSync(new URL("../song.mid", import.meta.url))
+    const fileLike = {
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    }
+    const parsed = await parseMidiFile(fileLike)
+    assert.ok(parsed.notes.length >= songReferenceNotes.length)
+    assert.equal(parsed.notes.length, parseMidi(bytes).notes.length)
+
+    assert.throws(() => parseMidi(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])), /Invalid MIDI header/)
+})
+
+test("notesToLevels converts parsed MIDI notes to 0..1 wave bands", () => {
+    const notes = [
+        { midi: 36, name: "C2", time: 0, duration: 1, velocity: 0.8 },
+        { midi: 84, name: "C6", time: 0.5, duration: 0.5, velocity: 1.0 }
+    ]
+
+    const early = notesToLevels(notes, 0.2, 16)
+    assert.ok(early[0] > 0.5)
+    assert.equal(early[15], 0)
+
+    const both = notesToLevels(notes, 0.6, 16)
+    assert.ok(both[0] > 0.3)
+    assert.ok(both[15] > 0.5)
+
+    const silent = notesToLevels(notes, 5, 16)
+    assert.ok(silent.every((v) => v === 0))
+})
+
+test("MidiPlayer dispatches notes in time order, supports loop, and fires onEnd", () => {
+    const fired = []
+    let ended = 0
+    const player = new MidiPlayer((note, velocity) => {
+        fired.push({ midi: note.midi, velocity })
+    })
+    const notes = [
+        { midi: 60, name: "C4", time: 0.0, duration: 0.2, velocity: 0.9 },
+        { midi: 64, name: "E4", time: 0.5, duration: 0.2, velocity: 0.7 }
+    ]
+
+    player.start(notes, { nowMs: 1000, onEnd: () => { ended += 1 } })
+    player.update(1000)
+    assert.deepEqual(fired, [{ midi: 60, velocity: 0.9 }])
+
+    player.update(1500)
+    assert.equal(fired.length, 2)
+    assert.equal(fired[1].midi, 64)
+    assert.equal(ended, 0)
+
+    player.update(1800)
+    assert.equal(ended, 1)
+    assert.equal(player.playing, false)
+
+    // Loop mode restarts instead of ending
+    const looped = []
+    const loopPlayer = new MidiPlayer((note) => looped.push(note.midi))
+    loopPlayer.start(notes, { nowMs: 0, loop: true, speed: 2 })
+    loopPlayer.update(0)
+    loopPlayer.update(300) // 0.6s at 2x speed
+    loopPlayer.update(400) // 0.8s at 2x speed >= 0.7s duration -> loop reset
+    assert.equal(loopPlayer.playing, true)
+    assert.deepEqual(looped, [60, 64])
+    loopPlayer.stop()
+    assert.equal(loopPlayer.playing, false)
 })

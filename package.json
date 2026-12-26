@@ -21,7 +21,8 @@
     },
     "./linegroup": "./linegroup.js",
     "./audio-input": "./audio-input.js",
-    "./gradients": "./gradients.js"
+    "./gradients": "./gradients.js",
+    "./midi": "./midi.js"
   },
   "files": [
     "index.js",
@@ -32,6 +33,7 @@
     "point.js",
     "gradients.js",
     "audio-input.js",
+    "midi.js",
     "README.md"
   ],
   "peerDependencies": {

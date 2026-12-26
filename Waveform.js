@@ -10,6 +10,7 @@ import {
 import { LineGroup } from "./linegroup.js"
 import { AudioInput } from "./audio-input.js"
 import { DEFAULT_GRADIENT, GRADIENT_NAMES } from "./gradients.js"
+import { MidiPlayer, parseMidiFile } from "./midi.js"
 
 // Web Audio allows only one MediaElementAudioSourceNode per HTMLMediaElement.
 // Cache it so React Strict Mode remounts or re-renders can reconnect safely.
@@ -90,9 +91,13 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
         threshold = 0.02,
         mirror = true,
         levels = null,
+        midi = null,
+        loopMidi = false,
         audioOptions,
         onAudioStatusChange,
         onGradientChange,
+        onMidiNote,
+        onMidiEnd,
         className,
         style,
         ariaLabel = "Audio waveform visualizer"
@@ -101,7 +106,9 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
     const canvasRef = useRef(null)
     const lineGroupRef = useRef(null)
     const audioInputRef = useRef(null)
+    const midiPlayerRef = useRef(null)
     const prevMicPropRef = useRef(false)
+    const prevMidiPropRef = useRef(null)
 
     // Keep latest scalar/callback props in refs so the render loop and audio
     // connections never restart on inline callbacks or object literals.
@@ -109,23 +116,29 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
     const thresholdRef = useRef(threshold)
     const mirrorRef = useRef(mirror)
     const levelsRef = useRef(levels)
+    const loopMidiRef = useRef(loopMidi)
     const showPlusRef = useRef(showPlusBackground)
     const backgroundColorRef = useRef(backgroundColor)
     const micConstraintsRef = useRef(micConstraints)
     const audioOptionsRef = useRef(audioOptions)
     const onAudioStatusChangeRef = useRef(onAudioStatusChange)
     const onGradientChangeRef = useRef(onGradientChange)
+    const onMidiNoteRef = useRef(onMidiNote)
+    const onMidiEndRef = useRef(onMidiEnd)
 
     gainRef.current = gain
     thresholdRef.current = threshold
     mirrorRef.current = mirror
     levelsRef.current = levels
+    loopMidiRef.current = loopMidi
     showPlusRef.current = showPlusBackground
     backgroundColorRef.current = backgroundColor
     micConstraintsRef.current = micConstraints
     audioOptionsRef.current = audioOptions
     onAudioStatusChangeRef.current = onAudioStatusChange
     onGradientChangeRef.current = onGradientChange
+    onMidiNoteRef.current = onMidiNote
+    onMidiEndRef.current = onMidiEnd
 
     const getResolvedBackground = (lineGroup) => {
         if (backgroundColorRef.current) return backgroundColorRef.current
@@ -144,6 +157,46 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
             })
         }
         return audioInputRef.current
+    }
+
+    const ensureMidiPlayer = () => {
+        if (!midiPlayerRef.current) {
+            midiPlayerRef.current = new MidiPlayer((note, velocity) => {
+                const lineGroup = lineGroupRef.current
+                if (lineGroup) {
+                    lineGroup.triggerNote(note.midi, velocity)
+                }
+                if (onMidiNoteRef.current) {
+                    onMidiNoteRef.current(note, velocity)
+                }
+            })
+        }
+        return midiPlayerRef.current
+    }
+
+    const startMidiInput = async (input, options = {}, isCancelled = () => false) => {
+        let parsedOrNotes = input
+        if (input && typeof input === "object" && Array.isArray(input.notes)) {
+            parsedOrNotes = input
+        } else if (Array.isArray(input)) {
+            parsedOrNotes = input
+        } else {
+            parsedOrNotes = await parseMidiFile(input)
+        }
+
+        if (isCancelled() || !lineGroupRef.current) return null
+
+        const player = ensureMidiPlayer()
+        player.start(parsedOrNotes, {
+            loop: options.loop ?? loopMidiRef.current,
+            speed: options.speed,
+            onNote: options.onNote,
+            onEnd: () => {
+                if (options.onEnd) options.onEnd()
+                if (onMidiEndRef.current) onMidiEndRef.current()
+            }
+        })
+        return parsedOrNotes
     }
 
     // Core canvas + animation loop setup
@@ -193,13 +246,17 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
             window.addEventListener("resize", resize)
         }
 
-        const animate = () => {
+        const animate = (nowMs) => {
             const bg = getResolvedBackground(lineGroup)
             ctx.fillStyle = bg
             ctx.fillRect(0, 0, width, height)
 
             if (showPlusRef.current) {
                 drawPlus(ctx, width, height, lineGroup.colorMode)
+            }
+
+            if (midiPlayerRef.current && midiPlayerRef.current.playing) {
+                midiPlayerRef.current.update(nowMs)
             }
 
             const audio = audioInputRef.current
@@ -237,6 +294,10 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
             if (audioInputRef.current) {
                 audioInputRef.current.destroy()
                 audioInputRef.current = null
+            }
+            if (midiPlayerRef.current) {
+                midiPlayerRef.current.stop()
+                midiPlayerRef.current = null
             }
             lineGroupRef.current = null
         }
@@ -347,12 +408,48 @@ export const Waveform = forwardRef(function Waveform(props, ref) {
         }
     }, [audioNode])
 
+    // Sync optional midi prop (File, Blob, ArrayBuffer, Uint8Array, URL, ParsedMidi, or notes array)
+    useEffect(() => {
+        if (!midi) {
+            if (prevMidiPropRef.current && midiPlayerRef.current) {
+                midiPlayerRef.current.stop()
+            }
+            prevMidiPropRef.current = null
+            return
+        }
+
+        let cancelled = false
+        prevMidiPropRef.current = midi
+
+        startMidiInput(midi, {}, () => cancelled).catch((error) => {
+            if (!cancelled && onAudioStatusChangeRef.current) {
+                onAudioStatusChangeRef.current("error", error)
+            }
+        })
+
+        return () => {
+            cancelled = true
+            if (midiPlayerRef.current) {
+                midiPlayerRef.current.stop()
+            }
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [midi])
+
     // Imperative handle
     useImperativeHandle(ref, () => ({
         triggerNote(midi, velocity = 0.8) {
             const lineGroup = lineGroupRef.current
             if (lineGroup) {
                 lineGroup.triggerNote(midi, velocity)
+            }
+        },
+        async playMidi(input, options) {
+            return startMidiInput(input, options)
+        },
+        stopMidi() {
+            if (midiPlayerRef.current) {
+                midiPlayerRef.current.stop()
             }
         },
         async startMic(constraints) {

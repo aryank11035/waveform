@@ -6,6 +6,14 @@ export { Line } from "./line.js"
 export { Point } from "./point.js"
 export { AudioInput } from "./audio-input.js"
 export {
+    parseMidi,
+    parseMidiFile,
+    midiToName,
+    midiFromName,
+    notesToLevels,
+    MidiPlayer
+} from "./midi.js"
+export {
     GRADIENTS,
     DEFAULT_GRADIENT,
     GRADIENT_NAMES,
